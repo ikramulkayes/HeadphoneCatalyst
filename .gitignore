@@ -1,0 +1,4 @@
+*.app/
+*.iconset/
+.DS_Store
+build/
