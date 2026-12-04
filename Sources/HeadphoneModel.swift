@@ -16,8 +16,10 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     @Published var lastANCLevel: NoiseMode = .high
     @Published var lowLatency: Bool?
     @Published var eq: EQPreset?
-    @Published var bassOn = false
-    @Published var bassLevel = 3
+    @Published var customBass = 0
+    @Published var customMid = 0
+    @Published var customTreble = 0
+    @Published var slider: SliderMode?
     @Published var firmware: String?
 
     private var device: IOBluetoothDevice?
@@ -185,10 +187,17 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
             if let b = p.first, let e = EQPreset(rawValue: b) { eq = e }
         case Notify.latencyRet, Notify.latencyPush:
             if let b = p.first { lowLatency = b == 0x01 }
-        case Notify.bassRet, Notify.bassPush:
-            if p.count >= 2 {
-                bassOn = p[0] == 0x01
-                if p[1] > 0 { bassLevel = max(1, min(5, Int(p[1]) / 2)) }
+        case Notify.customEqRet:
+            if let (b, m, t) = CustomEQ.decode(p) {
+                customBass = b; customMid = m; customTreble = t
+            }
+        case Notify.gesturesRet:
+            // [count] then 4-byte records [device][button][type][action]
+            guard let n = p.first else { return }
+            for i in 0..<Int(n) {
+                let o = 1 + i * 4
+                guard o + 3 < p.count else { break }
+                if Array(p[o..<(o + 3)]) == SliderMode.slot, let m = SliderMode(rawValue: p[o + 3]) { slider = m }
             }
         case Notify.firmware:
             firmware = String(bytes: p, encoding: .ascii)
@@ -202,7 +211,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     func refresh() {
         if channel == nil { connect(); return }
         send(.firmwareGet); send(.batteryGet); send(.ancGet)
-        send(.eqGet); send(.latencyGet); send(.bassGet)
+        send(.eqGet); send(.customEqGet); send(.latencyGet); send(.gesturesGet)
     }
 
     func setNoise(_ m: NoiseMode) {
@@ -223,12 +232,19 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         eq = e
         send(.eqSet, [e.rawValue, 0x00])
         send(.eqGet)
+        if e == .custom { send(.customEqGet) }
     }
 
-    func setBass(on: Bool, level: Int) {
-        bassOn = on
-        bassLevel = level
-        send(.bassSet, [on ? 0x01 : 0x00, UInt8(level * 2)])
-        send(.bassGet)
+    /// Writes the custom EQ and switches the preset to Custom so it is heard.
+    func applyCustomEQ() {
+        send(.customEqSet, CustomEQ.encode(bass: customBass, mid: customMid, treble: customTreble))
+        if eq != .custom { eq = .custom; send(.eqSet, [EQPreset.custom.rawValue, 0x00]) }
+        send(.customEqGet)
+    }
+
+    func setSlider(_ m: SliderMode) {
+        slider = m
+        send(.gesturesSet, [0x01] + SliderMode.slot + [m.rawValue])
+        send(.gesturesGet)
     }
 }

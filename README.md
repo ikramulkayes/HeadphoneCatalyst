@@ -9,7 +9,11 @@ Currently supports the **CMF Headphone Pro** (Nothing protocol). Soundcore Space
 
 - **Menu bar panel + app window**: opens as a window from Finder / Launchpad / Spotlight, and lives in the menu bar after you close it.
 - **Noise control**: Off, Transparency, Adaptive, Noise Cancellation (Low / Mid / High).
-- **Sound**: EQ presets, Bass Boost (level 1–5), Low Latency mode.
+- **Equalizer**: the same presets as the Nothing X app (Dirac Opteo, Pop, Rock, Classical, Electronic, Enhance Vocals, Custom),
+  with Bass / Mid / Treble sliders (-6 to +6 dB) for Custom.
+- **Energy Slider**: choose whether the physical slider on the left ear cup tunes Bass or Treble
+  (the CMF Headphone Pro has no separate Bluetooth bass-boost setting; bass is boosted with this slider).
+- **Low Latency** mode.
 - **Battery and firmware** shown live; changes made with the headphone's own buttons show up in the app.
 - **Music / Call mode**: when macOS uses a Bluetooth headphone's mic, the headphone drops to low-quality
   "call" audio and music sounds muffled. *Music* mode (the default each time headphones connect) keeps the Mac on its
@@ -37,14 +41,13 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 | `Sources/AudioRouter.swift` | Music / Call mode: switches the Mac's default input with CoreAudio |
 | `Sources/App.swift` | SwiftUI menu bar panel |
 | `Sources/AppDelegate.swift` | App window when opened from Finder; menu-bar-only when launched at login |
-| `cli/` | `cmfctl`, a command-line test tool (`./cli/build.sh`, then `./cli/run.sh status`) |
+| `cli/` | `cmfctl`, a command-line test tool (`./cli/build.sh`, then `./cli/run.sh status`; `./cli/run.sh raw C050` sends any command) |
 | `tools/make_icon.swift` | Generates the app icon |
 | `tools/micnow.swift` | Prints the Mac's input devices and current default mic |
 
 ## Known issues
 
 - On the CMF Headphone Pro, ANC **Low** has been reported back by the headphone as **Adaptive**.
-- Setting EQ, Bass Boost and Low Latency is implemented but not fully verified yet.
 - A call app set to a specific headphone mic (instead of "Same as System") can still pull the headphones into call quality.
 
 ## Roadmap

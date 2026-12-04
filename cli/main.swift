@@ -159,6 +159,16 @@ pump(0.3)
 
 func ask(_ c: Cmd, _ payload: [UInt8] = []) { link.send(packet(c, payload)); pump(0.35) }
 
+/// Sends any command type with any payload (for exploring the protocol).
+func askRaw(_ type: UInt16, _ payload: [UInt8]) {
+    seq = seq >= 250 ? 1 : seq + 1
+    var p: [UInt8] = [0x55, 0x60, 0x01, UInt8(type & 0xFF), UInt8(type >> 8), UInt8(payload.count), 0x00, seq] + payload
+    let c = crc16(p)
+    p += [UInt8(c & 0xFF), UInt8(c >> 8)]
+    link.send(p)
+    pump(0.5)
+}
+
 switch command {
 case "status":
     ask(.firmwareGet); ask(.batteryGet); ask(.ancGet); ask(.eqGet); ask(.latencyGet); ask(.bassGet)
@@ -173,6 +183,17 @@ case "eq":
 case "bass":
     let lvl = UInt8(arg) ?? 0
     ask(.bassSet, [arg == "off" || lvl == 0 ? 0 : 1, min(lvl, 5) * 2]); ask(.bassGet)
+case "raw":
+    // cmfctl raw C050            -> send command 0xC050, print every reply
+    // cmfctl raw F01D 03 00      -> with payload bytes; separate several commands with ","
+    link.verbose = true
+    let groups = args.dropFirst().joined(separator: " ").split(separator: ",")
+    for g in groups {
+        let parts = g.split(separator: " ").map(String.init)
+        guard let first = parts.first, let t = UInt16(first, radix: 16) else { continue }
+        print(String(format: "== 0x%04X", t))
+        askRaw(t, parts.dropFirst().compactMap { UInt8($0, radix: 16) })
+    }
 default:
     print("Unknown command \(command)")
 }

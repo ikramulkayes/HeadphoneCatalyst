@@ -227,34 +227,35 @@ struct SoundView: View {
 
             Row(icon: "slider.vertical.3", title: "Equalizer") {
                 Picker("", selection: Binding(
-                    get: { model.eq ?? .balanced },
+                    get: { model.eq ?? .diracOpteo },
                     set: { model.setEQ($0) })) {
                     ForEach(EQPreset.allCases) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
-                .frame(width: 130)
+                .frame(width: 140)
             }
 
-            Row(icon: "speaker.wave.3.fill", title: "Bass Boost") {
-                Toggle("", isOn: Binding(
-                    get: { model.bassOn },
-                    set: { model.setBass(on: $0, level: model.bassLevel) }))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small)
-            }
-
-            if model.bassOn {
-                HStack(spacing: 8) {
-                    Text("1").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: Binding(
-                        get: { Double(model.bassLevel) },
-                        set: { model.bassLevel = Int($0.rounded()) }),
-                           in: 1...5, step: 1) { editing in
-                        if !editing { model.setBass(on: true, level: model.bassLevel) }
-                    }
-                    Text("5").font(.caption).foregroundStyle(.secondary)
+            if model.eq == .custom {
+                VStack(spacing: 4) {
+                    EQBandRow(label: "Bass", value: $model.customBass) { model.applyCustomEQ() }
+                    EQBandRow(label: "Mid", value: $model.customMid) { model.applyCustomEQ() }
+                    EQBandRow(label: "Treble", value: $model.customTreble) { model.applyCustomEQ() }
                 }
                 .padding(.leading, 30)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
+            Row(icon: "dial.medium", title: "Energy Slider") {
+                Picker("", selection: Binding(
+                    get: { model.slider ?? .bass },
+                    set: { model.setSlider($0) })) {
+                    ForEach(SliderMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 140)
+            }
+            .help("Chooses what the slider on the left ear cup adjusts. Slide it to boost bass or treble.")
 
             Row(icon: "gamecontroller.fill", title: "Low Latency") {
                 Toggle("", isOn: Binding(
@@ -263,7 +264,29 @@ struct SoundView: View {
                 .toggleStyle(.switch).labelsHidden().controlSize(.small)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.bassOn)
+        .animation(.easeOut(duration: 0.18), value: model.eq)
+    }
+}
+
+/// One custom-EQ band: -6…+6 dB, sent to the headphone when the drag ends.
+struct EQBandRow: View {
+    let label: String
+    @Binding var value: Int
+    let commit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label).font(.caption).frame(width: 42, alignment: .leading)
+            Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
+                   in: -6...6, step: 1) { editing in
+                if !editing { commit() }
+            }
+            .controlSize(.small)
+            Text(value > 0 ? "+\(value)" : "\(value)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 24, alignment: .trailing)
+        }
     }
 }
 
