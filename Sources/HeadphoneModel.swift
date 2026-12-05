@@ -15,6 +15,10 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     @Published private(set) var caps = Capabilities()
     @Published var state = DeviceState()
     @Published var lastANCLevel: Int?
+    /// The headphone is connected but its control channel can't be opened (usually because a phone
+    /// app — Soundcore, Nothing X — is holding it). Auto-retry stops until the user asks again.
+    @Published private(set) var controlsBusy = false
+    private var openFailures = 0
 
     private var driver: HeadphoneDriver?
     private var device: IOBluetoothDevice?
@@ -125,6 +129,8 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         if device?.addressString != dev.addressString || (driver == nil) != (drv == nil) {
             state = DeviceState()
             lastANCLevel = nil
+            openFailures = 0
+            controlsBusy = false
         }
         device = dev
         driver = drv
@@ -145,11 +151,11 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
             return
         }
         connecting = true
-        statusText = "Connecting…"
+        if !controlsBusy { statusText = "Connecting…" }
         var ch: IOBluetoothRFCOMMChannel?
         if dev.openRFCOMMChannelAsync(&ch, withChannelID: chID, delegate: self) != kIOReturnSuccess {
             connecting = false
-            setUnlinked("Couldn't open control channel")
+            openFailed()
         } else {
             channel = ch
             // If the headphone disappears mid-connect the open never completes; don't wait forever.
@@ -159,10 +165,31 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
                 attempt?.close()
                 self.connecting = false
                 self.channel = nil
-                self.setUnlinked("Connection timed out — retrying")
-                self.connect()
+                self.openFailed()
             }
         }
+    }
+
+    /// Retry once quickly; after that assume another device holds the controls and say so,
+    /// retrying only on the 30-second timer or when the user clicks Try Again.
+    private func openFailed() {
+        openFailures += 1
+        if openFailures < 2 {
+            setUnlinked("Connecting…")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect() }
+            return
+        }
+        controlsBusy = true
+        let app = driver is SoundcoreDriver ? "Soundcore" : "Nothing X"
+        setUnlinked("Controls are in use by another device — close the \(app) app on your phone, or disconnect your phone from these headphones, then click Try Again.")
+    }
+
+    /// The user asked to retry the control connection.
+    func tryAgain() {
+        openFailures = 0
+        controlsBusy = false
+        if channel == nil { connecting = false }
+        connect()
     }
 
     @objc func sdpQueryComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
@@ -199,10 +226,12 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         connecting = false
         guard error == kIOReturnSuccess else {
             channel = nil
-            setUnlinked("Connection failed — retrying")
+            openFailed()
             return
         }
         channel = ch
+        openFailures = 0
+        controlsBusy = false
         isLinked = true
         statusText = "Connected"
         disconnectNote?.unregister()
@@ -270,7 +299,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     // MARK: Actions (optimistic UI update, then send)
 
     func refresh() {
-        if channel == nil { connect(); return }
+        if channel == nil { tryAgain(); return }
         if let d = driver { enqueue(d.refresh()) }
     }
 

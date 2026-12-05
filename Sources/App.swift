@@ -59,6 +59,9 @@ struct PanelView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            } else if model.controlsBusy {
+                Divider()
+                ControlsBusyView()
             } else if !model.isSupported || router.headsetName == nil {
                 DisconnectedView()
             }
@@ -91,7 +94,7 @@ struct HeaderView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.deviceName).font(.headline).lineLimit(1)
-                Text(model.isLinked ? modeSummary : model.statusText)
+                Text(model.isLinked ? modeSummary : model.controlsBusy ? "Controls unavailable" : model.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
@@ -486,7 +489,29 @@ struct Row<Trailing: View>: View {
     }
 }
 
-// MARK: Disconnected / footer
+// MARK: Disconnected / busy / footer
+
+/// Shown when the headphone is connected but another device (a phone app) holds its controls.
+struct ControlsBusyView: View {
+    @EnvironmentObject var model: HeadphoneModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(model.statusText)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "iphone.gen3.radiowaves.left.and.right").foregroundStyle(.orange)
+            }
+            Text("These headphones accept settings from one device at a time. Sound and Music/Call mode still work.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { model.tryAgain() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 struct DisconnectedView: View {
     @EnvironmentObject var model: HeadphoneModel
@@ -499,7 +524,7 @@ struct DisconnectedView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Try Again") { model.connect() }
+                Button("Try Again") { model.tryAgain() }
                 Button("Bluetooth Settings…") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
                 }
