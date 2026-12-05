@@ -40,6 +40,7 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HeaderView()
+            DevicesView()
             if router.headsetName != nil {
                 Divider()
                 AudioModeView()
@@ -95,7 +96,7 @@ struct HeaderView: View {
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
-            if model.isLinked { BatteryView(state: model.state, buds: model.caps.budsBattery) }
+            BatteryView(state: model.state, buds: model.caps.budsBattery)
         }
     }
 
@@ -154,6 +155,113 @@ struct BatteryBadge: View {
         case ..<88: "battery.75percent"
         default: "battery.100percent"
         }
+    }
+}
+
+// MARK: Headphones list (switch / connect / disconnect)
+
+struct DevicesView: View {
+    @EnvironmentObject var model: HeadphoneModel
+    @ObservedObject private var list = DeviceList.shared
+    @AppStorage("devicesExpanded") private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                expanded.toggle()
+                if expanded { list.reload() }
+            } label: {
+                HStack {
+                    Text("Headphones").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if !expanded {
+                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                if list.devices.isEmpty {
+                    Text("No paired headphones. Pair them in Bluetooth settings first.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(list.devices) { d in
+                    DeviceRow(device: d,
+                              controlled: d.id == model.currentAddress,
+                              pending: list.pending == d.id)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: expanded)
+        .onAppear { list.reload() }
+    }
+
+    private var summary: String {
+        let n = list.devices.filter(\.connected).count
+        return n == 0 ? "None connected" : n == 1 ? "1 connected" : "\(n) connected"
+    }
+}
+
+struct DeviceRow: View {
+    let device: KnownHeadphone
+    let controlled: Bool
+    let pending: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().fill(device.connected ? Color.accentColor : Color.secondary.opacity(0.15))
+                Image(systemName: device.isBuds ? "earbuds" : "headphones")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(device.connected ? .white : .primary)
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name).font(.callout).lineLimit(1)
+                Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+
+            if pending {
+                ProgressView().controlSize(.small)
+            } else if device.connected {
+                if !controlled && device.supported {
+                    Button("Control") { DeviceList.shared.control(device.id) }
+                        .controlSize(.small)
+                        .help("Show this headphone's settings")
+                }
+                Button("Disconnect") { DeviceList.shared.disconnect(device.id) }
+                    .controlSize(.small)
+            } else {
+                Button("Connect") { DeviceList.shared.switchTo(device.id) }
+                    .controlSize(.small)
+                    .help("Disconnects the current headphones and connects these")
+            }
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(hovering ? 0.1 : 0)))
+        .onHover { hovering = $0 }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if device.connected {
+            parts.append(controlled ? "Connected · in use" : "Connected")
+            if let b = device.battery { parts.append("\(b)%") }
+        } else {
+            parts.append("Not connected")
+        }
+        if !device.supported { parts.append("Music/Call only") }
+        return parts.joined(separator: " · ")
     }
 }
 

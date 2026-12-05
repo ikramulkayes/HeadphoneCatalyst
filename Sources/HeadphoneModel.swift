@@ -26,6 +26,11 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     private var timer: Timer?
     private var connectNote: IOBluetoothUserNotification?
     private var disconnectNote: IOBluetoothUserNotification?
+    /// The headphone the user chose to control (used when several are connected).
+    private var preferred: String? = UserDefaults.standard.string(forKey: "preferredDevice")
+
+    /// Address of the headphone currently shown in the panel.
+    var currentAddress: String? { device?.addressString }
 
     override init() {
         super.init()
@@ -43,15 +48,38 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     private func tick() {
         if channel == nil { connect() } else if let d = driver { enqueue(d.poll()) }
+        applySystemBattery()
+    }
+
+    /// Switch the controls to this headphone (if it's connected; otherwise once it connects).
+    func prefer(_ address: String) {
+        preferred = address
+        UserDefaults.standard.set(address, forKey: "preferredDevice")
+        guard device?.addressString != address else { return }
+        if let ch = channel { ch.close() }
+        channel = nil
+        connecting = false
+        setUnlinked("Switching…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.connect() }
+    }
+
+    /// macOS's battery reading is finer than some headphones' own report (e.g. Space One: 0–5 scale).
+    private func applySystemBattery() {
+        guard let d = device, let b = DeviceList.systemBattery(d), state.battery != b else { return }
+        state.battery = b
     }
 
     private func connectedDevices() -> [IOBluetoothDevice] {
         ((IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []).filter { $0.isConnected() }
     }
 
-    /// Prefer a connected device we have a driver for; otherwise show any connected audio device.
+    /// The headphone the user picked if it's connected; else a connected one we have a driver for;
+    /// else any connected audio device.
     private func pickDevice() -> (IOBluetoothDevice, HeadphoneDriver?)? {
         let devices = connectedDevices()
+        if let p = preferred, let d = devices.first(where: { $0.addressString == p && $0.deviceClassMajor == 0x04 }) {
+            return (d, DriverRegistry.driver(forDeviceName: d.name ?? ""))
+        }
         for d in devices {
             if let drv = DriverRegistry.driver(forDeviceName: d.name ?? "") { return (d, drv) }
         }
@@ -88,6 +116,8 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         guard let (dev, drv) = pickDevice() else {
             device = nil; driver = nil
             isSupported = false; caps = Capabilities()
+            state = DeviceState()
+            deviceName = "Headphones"
             setUnlinked("Headphones not connected")
             return
         }
@@ -101,6 +131,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         deviceName = name
         isSupported = drv != nil
         caps = drv?.caps ?? Capabilities(modelName: name)
+        applySystemBattery()
         guard let drv else {
             setUnlinked("Connected · settings not supported for this model yet")
             return
@@ -190,6 +221,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         Self.debug("<-", bytes)
         var s = state
         driver?.receive(bytes, state: &s)
+        if let d = device, let b = DeviceList.systemBattery(d) { s.battery = b }
         if let n = s.noise, caps.ancLevels.contains(where: { $0.id == n }) { lastANCLevel = n }
         if s != state { state = s }
     }

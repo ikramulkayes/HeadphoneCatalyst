@@ -1,6 +1,6 @@
 // Soundcore (Anker) headphones. Currently: Space One (A3035).
 // Protocol from OpenSCQ30 (Oppzippy, GPL-3.0): lib/src/devices/soundcore/{common,a3035}.
-// Not yet tested on a real device.
+// Tested on a Space One (firmware 05.94): state, noise modes, EQ presets.
 //
 // Packet: [direction 5][command 2][total length u16 LE][body][checksum = byte sum]
 //   to headphone:   08 EE 00 00 00      from headphone: 09 FF 00 00 01
@@ -86,7 +86,7 @@ final class SoundcoreDriver: HeadphoneDriver {
         c.eqPresets = Self.presets.map { Option(id: $0.0, label: $0.1) } + [Option(id: Self.customPreset, label: "Custom")]
         c.customPresetID = Self.customPreset
         c.customBands = ["100", "200", "400", "800", "1.6k", "3.2k", "6.4k", "12.8k"]
-        c.note = "Space One support follows OpenSCQ30 and hasn't been tested on your headphones yet."
+        c.note = nil   // state, noise modes and EQ presets confirmed on a real Space One
         caps = c
     }
 

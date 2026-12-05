@@ -19,17 +19,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWindow() {
         if window == nil {
-            let host = NSHostingView(rootView: PanelView()
+            // A hosting controller that reports its preferred size makes the window grow and shrink
+            // with the panel (e.g. when the Headphones list opens).
+            let host = NSHostingController(rootView: PanelView()
                 .environmentObject(HeadphoneModel.shared)
                 .padding(.top, 6))
+            host.sizingOptions = [.preferredContentSize]
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 460),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Headphone Catalyst"
             w.titlebarAppearsTransparent = true
             w.isMovableByWindowBackground = true
-            w.contentView = host
-            w.setContentSize(host.fittingSize)
+            w.contentViewController = host
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()

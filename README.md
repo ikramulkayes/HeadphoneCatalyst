@@ -17,6 +17,9 @@ Other `Nothing …` / `CMF …` devices get a generic Nothing profile.
 
 ## Features
 
+- **Headphones list**: every paired headphone with its status and battery, most recently used first.
+  Connect switches to it (disconnecting the current one), Disconnect, and Control picks which connected headphone
+  the settings apply to.
 - **Menu bar panel + app window**: opens as a window from Finder / Launchpad / Spotlight, and lives in the menu bar after you close it.
 - **Noise control**: Off, Transparency, Adaptive, Noise Cancellation with the model's strength levels.
 - **Equalizer**: each model's own presets (as in Nothing X / the Soundcore app) and a Custom EQ with sliders
@@ -25,7 +28,7 @@ Other `Nothing …` / `CMF …` devices get a generic Nothing profile.
 - **Energy Slider**: choose whether the physical slider on the left ear cup tunes Bass or Treble
   (the CMF Headphone Pro has no separate Bluetooth bass-boost setting; bass is boosted with this slider).
 - **Low Latency** mode.
-- **Battery and firmware** shown live; changes made with the headphone's own buttons show up in the app.
+- **Battery and firmware** shown live (battery uses macOS's finer reading when available); changes made with the headphone's own buttons show up in the app.
 - **Music / Call mode**: when macOS uses a Bluetooth headphone's mic, the headphone drops to low-quality
   "call" audio and music sounds muffled. *Music* mode (the default each time headphones connect) keeps the Mac on its
   built-in mic so audio stays high quality; *Call* mode switches to the headphone mic. This works with any Bluetooth headphone.
@@ -50,6 +53,7 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 | `Sources/Driver.swift` | Driver interface, capabilities and state shared by all brands |
 | `Sources/NothingDriver.swift` | Nothing / CMF protocol and per-model feature table |
 | `Sources/SoundcoreDriver.swift` | Soundcore protocol (Space One), incl. the EQ "DRC" transform |
+| `Sources/DeviceList.swift` | Paired headphones list: connect / disconnect / switch, last-used order |
 | `Sources/HeadphoneModel.swift` | Picks a driver, Bluetooth RFCOMM connection, request queue, auto-reconnect |
 | `Sources/AudioRouter.swift` | Music / Call mode: switches the Mac's default input with CoreAudio |
 | `Sources/App.swift` | SwiftUI menu bar panel |
