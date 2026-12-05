@@ -3,14 +3,25 @@
 AirPods-style controls for non-Apple headphones on macOS: switch noise control, EQ and other
 settings from the menu bar or an app window, without reaching for your phone.
 
-Currently supports the **CMF Headphone Pro** (Nothing protocol). Soundcore Space One support is planned.
+## Supported headphones
+
+| Brand | Models | Status |
+|---|---|---|
+| CMF | Headphone Pro | ✅ Tested on a real device |
+| Nothing / CMF | Headphone (1), Headphone (a), Ear, Ear (3), Ear (3a), Ear (a), Ear (2), ear (1), Ear (open), Ear (Stick), Neckband Pro, Buds Pro, CMF Buds, Buds 2, Buds 2a, Buds 2 Plus, Buds Pro 2, Buds Neo | ⚠️ From community docs, untested |
+| Soundcore | Space One (A3035) | ⚠️ From OpenSCQ30, untested |
+| Any other Bluetooth headphone | – | Music / Call mode only |
+
+The app picks a driver from the connected device's name and shows only the controls that model has.
+Other `Nothing …` / `CMF …` devices get a generic Nothing profile.
 
 ## Features
 
 - **Menu bar panel + app window**: opens as a window from Finder / Launchpad / Spotlight, and lives in the menu bar after you close it.
-- **Noise control**: Off, Transparency, Adaptive, Noise Cancellation (Low / Mid / High).
-- **Equalizer**: the same presets as the Nothing X app (Dirac Opteo, Pop, Rock, Classical, Electronic, Enhance Vocals, Custom),
-  with Bass / Mid / Treble sliders (-6 to +6 dB) for Custom.
+- **Noise control**: Off, Transparency, Adaptive, Noise Cancellation with the model's strength levels.
+- **Equalizer**: each model's own presets (as in Nothing X / the Soundcore app) and a Custom EQ with sliders
+  (Bass / Mid / Treble on Nothing, 8 bands on Soundcore).
+- **Bass Enhance** on Nothing models that support it.
 - **Energy Slider**: choose whether the physical slider on the left ear cup tunes Bass or Treble
   (the CMF Headphone Pro has no separate Bluetooth bass-boost setting; bass is boosted with this slider).
 - **Low Latency** mode.
@@ -36,12 +47,15 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 
 | Path | What it is |
 |---|---|
-| `Sources/NothingProtocol.swift` | Packet format, CRC, command and mode codes for Nothing / CMF devices |
-| `Sources/HeadphoneModel.swift` | Bluetooth RFCOMM connection, request queue, state parsing, auto-reconnect |
+| `Sources/Driver.swift` | Driver interface, capabilities and state shared by all brands |
+| `Sources/NothingDriver.swift` | Nothing / CMF protocol and per-model feature table |
+| `Sources/SoundcoreDriver.swift` | Soundcore protocol (Space One), incl. the EQ "DRC" transform |
+| `Sources/HeadphoneModel.swift` | Picks a driver, Bluetooth RFCOMM connection, request queue, auto-reconnect |
 | `Sources/AudioRouter.swift` | Music / Call mode: switches the Mac's default input with CoreAudio |
 | `Sources/App.swift` | SwiftUI menu bar panel |
 | `Sources/AppDelegate.swift` | App window when opened from Finder; menu-bar-only when launched at login |
 | `cli/` | `cmfctl`, a command-line test tool (`./cli/build.sh`, then `./cli/run.sh status`; `./cli/run.sh raw C050` sends any command) |
+| `tests/` | Protocol tests against known-good packets (`./tests/run.sh`) |
 | `tools/make_icon.swift` | Generates the app icon |
 | `tools/micnow.swift` | Prints the Mac's input devices and current default mic |
 
@@ -52,8 +66,8 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 
 ## Roadmap
 
-- [ ] Soundcore Space One support (protocol from OpenSCQ30)
-- [ ] Multi-device support: detect the connected model and show only its features
+- [x] Multi-device support: detect the connected model and show only its features
+- [ ] Test Soundcore Space One on a real device; add Space One Pro and other Soundcore models
 - [ ] macOS widget (Notification Center / desktop)
 - [ ] Windows tray app sharing the protocol logic
 
@@ -64,6 +78,7 @@ The Nothing / CMF protocol details come from community reverse-engineering work:
 [Bluetooth-Battery-Meter](https://github.com/maniacx/Bluetooth-Battery-Meter) by maniacx,
 [ear-web](https://github.com/radiance-project/ear-web) by radiance-project, and
 [earctl](https://github.com/DaanHessen/earctl) by DaanHessen.
+The Soundcore protocol comes from [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30) by Oppzippy.
 
 Not affiliated with Nothing, CMF or Anker/Soundcore.
 

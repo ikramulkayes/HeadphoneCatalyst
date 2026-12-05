@@ -1,4 +1,4 @@
-// Headphone Catalyst — AirPods-style menu bar control for CMF / Nothing headphones.
+// Headphone Catalyst — AirPods-style menu bar control for non-Apple headphones.
 
 import SwiftUI
 import ServiceManagement
@@ -19,13 +19,15 @@ struct HeadphoneCatalystApp: App {
     }
 
     private var menuIcon: String {
-        guard model.isLinked else { return "headphones" }
         if router.mode == .call && router.headsetName != nil { return "phone.circle.fill" }
-        switch model.noise {
-        case .transparency: return "ear"
-        case .some(let m) where m.isANC: return "headphones.circle.fill"
-        default: return "headphones.circle"
+        guard model.isLinked, let n = model.state.noise else { return "headphones" }
+        let caps = model.caps
+        if caps.noiseButtons.first(where: { $0.id == n })?.icon == "ear" { return "ear" }
+        if n == caps.ancButtonID || caps.ancLevels.contains(where: { $0.id == n })
+            || caps.noiseButtons.first(where: { $0.id == n })?.label == "Adaptive" {
+            return "headphones.circle.fill"
         }
+        return "headphones.circle"
     }
 }
 
@@ -43,11 +45,20 @@ struct PanelView: View {
                 AudioModeView()
             }
             if model.isLinked {
-                Divider()
-                NoiseControlView()
-                Divider()
-                SoundView()
-            } else {
+                if !model.caps.noiseButtons.isEmpty {
+                    Divider()
+                    NoiseControlView()
+                }
+                if hasSoundSettings {
+                    Divider()
+                    SoundView()
+                }
+                if let note = model.caps.note {
+                    Label(note, systemImage: "info.circle")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if !model.isSupported || router.headsetName == nil {
                 DisconnectedView()
             }
             Divider()
@@ -55,6 +66,11 @@ struct PanelView: View {
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private var hasSoundSettings: Bool {
+        let c = model.caps
+        return !c.eqPresets.isEmpty || c.lowLatency || c.energySlider || c.bassBoostLevels > 0
     }
 }
 
@@ -66,29 +82,54 @@ struct HeaderView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(model.isLinked ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
-                Image(systemName: "headphones")
+                Image(systemName: model.caps.budsBattery ? "earbuds" : "headphones")
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(model.isLinked ? Color.accentColor : .secondary)
             }
             .frame(width: 46, height: 46)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.deviceName).font(.headline)
+                Text(model.deviceName).font(.headline).lineLimit(1)
                 Text(model.isLinked ? modeSummary : model.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            if model.isLinked, let b = model.battery {
-                BatteryBadge(level: b, charging: model.charging)
-            }
+            Spacer(minLength: 4)
+            if model.isLinked { BatteryView(state: model.state, buds: model.caps.budsBattery) }
         }
     }
 
     private var modeSummary: String {
-        guard let n = model.noise else { return "Connected" }
-        if n.isFixedANC { return "Noise Cancellation · \(n.label)" }
-        if n == .adaptive { return "Adaptive Noise Cancellation" }
-        return n == .off ? "Noise Control Off" : "Transparency"
+        let c = model.caps
+        guard let n = model.state.noise else { return "Connected" }
+        if let level = c.ancLevels.first(where: { $0.id == n }) { return "Noise Cancellation · \(level.label)" }
+        if n == c.ancButtonID { return "Noise Cancellation" }
+        switch c.noiseButtons.first(where: { $0.id == n })?.label {
+        case "Off": return "Noise Control Off"
+        case "Adaptive": return "Adaptive Noise Cancellation"
+        case let label?: return label
+        case nil: return "Connected"
+        }
+    }
+}
+
+struct BatteryView: View {
+    let state: DeviceState
+    let buds: Bool
+
+    var body: some View {
+        if buds, state.batteryLeft != nil || state.batteryRight != nil {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(spacing: 6) {
+                    if let l = state.batteryLeft { Text("L \(l)%") }
+                    if let r = state.batteryRight { Text("R \(r)%") }
+                }
+                if let c = state.batteryCase, c > 0 { Text("Case \(c)%").foregroundStyle(.secondary) }
+            }
+            .font(.caption.monospacedDigit())
+        } else if let b = state.battery {
+            BatteryBadge(level: b, charging: state.charging)
+        }
     }
 }
 
@@ -152,34 +193,35 @@ struct NoiseControlView: View {
     @EnvironmentObject var model: HeadphoneModel
 
     var body: some View {
+        let caps = model.caps
+        let current = model.state.noise
+        let inLevels = caps.ancLevels.contains { $0.id == current }
+
         VStack(alignment: .leading, spacing: 10) {
             Text("Noise Control").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
 
             HStack(spacing: 0) {
-                ModeButton(title: "Off", icon: "speaker.wave.2",
-                           selected: model.noise == .off) { model.setNoise(.off) }
-                ModeButton(title: "Transparency", icon: "ear",
-                           selected: model.noise == .transparency) { model.setNoise(.transparency) }
-                ModeButton(title: "Adaptive", icon: "wand.and.stars",
-                           selected: model.noise == .adaptive) { model.setNoise(.adaptive) }
-                ModeButton(title: "Noise Cancel", icon: "person.wave.2.fill",
-                           selected: model.noise?.isFixedANC == true) { model.setNoise(model.lastANCLevel) }
+                ForEach(caps.noiseButtons) { b in
+                    let isANC = b.id == caps.ancButtonID
+                    ModeButton(title: b.label, icon: b.icon,
+                               selected: isANC ? (current == b.id || inLevels) : current == b.id) {
+                        if isANC { model.selectANC() } else { model.setNoise(b.id) }
+                    }
+                }
             }
 
-            if model.noise?.isFixedANC == true {
+            if inLevels || (current == caps.ancButtonID && !caps.ancLevels.isEmpty) {
                 Picker("Strength", selection: Binding(
-                    get: { model.noise ?? .high },
+                    get: { current ?? caps.ancLevels.last?.id ?? 0 },
                     set: { model.setNoise($0) })) {
-                    Text("Low").tag(NoiseMode.low)
-                    Text("Mid").tag(NoiseMode.mid)
-                    Text("High").tag(NoiseMode.high)
+                    ForEach(caps.ancLevels) { Text($0.label).tag($0.id) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.noise)
+        .animation(.easeOut(duration: 0.18), value: current)
     }
 }
 
@@ -222,67 +264,96 @@ struct SoundView: View {
     @EnvironmentObject var model: HeadphoneModel
 
     var body: some View {
+        let caps = model.caps
         VStack(alignment: .leading, spacing: 10) {
             Text("Sound").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
 
-            Row(icon: "slider.vertical.3", title: "Equalizer") {
-                Picker("", selection: Binding(
-                    get: { model.eq ?? .diracOpteo },
-                    set: { model.setEQ($0) })) {
-                    ForEach(EQPreset.allCases) { Text($0.label).tag($0) }
+            if !caps.eqPresets.isEmpty {
+                Row(icon: "slider.vertical.3", title: "Equalizer") {
+                    Picker("", selection: Binding(
+                        get: { model.state.eqPreset ?? caps.eqPresets[0].id },
+                        set: { model.setEQ($0) })) {
+                        ForEach(caps.eqPresets) { Text($0.label).tag($0.id) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
                 }
-                .labelsHidden()
-                .frame(width: 140)
             }
 
-            if model.eq == .custom {
+            if let c = caps.customPresetID, model.state.eqPreset == c,
+               !model.state.customBands.isEmpty {
                 VStack(spacing: 4) {
-                    EQBandRow(label: "Bass", value: $model.customBass) { model.applyCustomEQ() }
-                    EQBandRow(label: "Mid", value: $model.customMid) { model.applyCustomEQ() }
-                    EQBandRow(label: "Treble", value: $model.customTreble) { model.applyCustomEQ() }
+                    ForEach(Array(model.state.customBands.enumerated()), id: \.offset) { i, v in
+                        EQBandRow(label: i < caps.customBands.count ? caps.customBands[i] : "Band \(i + 1)",
+                                  value: v, range: caps.customRange,
+                                  onChange: { model.setCustomBand(i, to: $0) },
+                                  commit: { model.applyCustomEQ() })
+                    }
                 }
                 .padding(.leading, 30)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            Row(icon: "dial.medium", title: "Energy Slider") {
-                Picker("", selection: Binding(
-                    get: { model.slider ?? .bass },
-                    set: { model.setSlider($0) })) {
-                    ForEach(SliderMode.allCases) { Text($0.label).tag($0) }
+            if caps.energySlider {
+                Row(icon: "dial.medium", title: "Energy Slider") {
+                    Picker("", selection: Binding(
+                        get: { model.state.slider ?? .bass },
+                        set: { model.setSlider($0) })) {
+                        ForEach(SliderMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 140)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 140)
+                .help("Chooses what the slider on the left ear cup adjusts. Slide it to boost bass or treble.")
             }
-            .help("Chooses what the slider on the left ear cup adjusts. Slide it to boost bass or treble.")
 
-            Row(icon: "gamecontroller.fill", title: "Low Latency") {
-                Toggle("", isOn: Binding(
-                    get: { model.lowLatency ?? false },
-                    set: { model.setLowLatency($0) }))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+            if caps.bassBoostLevels > 0 {
+                Row(icon: "speaker.wave.3.fill", title: "Bass Enhance") {
+                    Toggle("", isOn: Binding(
+                        get: { model.state.bassOn },
+                        set: { model.setBassBoost(on: $0, level: model.state.bassLevel) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
+                if model.state.bassOn {
+                    EQBandRow(label: "Level", value: model.state.bassLevel, range: 1...caps.bassBoostLevels,
+                              onChange: { model.state.bassLevel = $0 },
+                              commit: { model.setBassBoost(on: true, level: model.state.bassLevel) })
+                        .padding(.leading, 30)
+                }
+            }
+
+            if caps.lowLatency {
+                Row(icon: "gamecontroller.fill", title: "Low Latency") {
+                    Toggle("", isOn: Binding(
+                        get: { model.state.lowLatency ?? false },
+                        set: { model.setLowLatency($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                }
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.eq)
+        .animation(.easeOut(duration: 0.18), value: model.state.eqPreset)
+        .animation(.easeOut(duration: 0.18), value: model.state.bassOn)
     }
 }
 
-/// One custom-EQ band: -6…+6 dB, sent to the headphone when the drag ends.
+/// A stepped slider; sends to the headphone when the drag ends.
 struct EQBandRow: View {
     let label: String
-    @Binding var value: Int
+    let value: Int
+    let range: ClosedRange<Int>
+    let onChange: (Int) -> Void
     let commit: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(label).font(.caption).frame(width: 42, alignment: .leading)
-            Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
-                   in: -6...6, step: 1) { editing in
+            Text(label).font(.caption).frame(width: 46, alignment: .leading)
+            Slider(value: Binding(get: { Double(value) }, set: { onChange(Int($0.rounded())) }),
+                   in: Double(range.lowerBound)...Double(range.upperBound), step: 1) { editing in
                 if !editing { commit() }
             }
             .controlSize(.small)
-            Text(value > 0 ? "+\(value)" : "\(value)")
+            Text(range.lowerBound < 0 && value > 0 ? "+\(value)" : "\(value)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 24, alignment: .trailing)
@@ -313,8 +384,10 @@ struct DisconnectedView: View {
     @EnvironmentObject var model: HeadphoneModel
 
     var body: some View {
-        VStack(spacing: 8) {
-            Text("Connect your headphones in Bluetooth settings, then they'll show up here automatically.")
+        VStack(alignment: .leading, spacing: 8) {
+            Text(model.isSupported || model.statusText == "Headphones not connected"
+                 ? "Connect your headphones in Bluetooth settings, then they'll show up here automatically."
+                 : "Music / Call mode works with these headphones, but their other settings aren't supported yet.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -345,7 +418,7 @@ struct FooterView: View {
             .toggleStyle(.checkbox)
             .font(.caption)
             Spacer()
-            if let fw = model.firmware {
+            if let fw = model.state.firmware {
                 Text("v\(fw)").font(.caption2).foregroundStyle(.tertiary)
             }
             Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }

@@ -1,4 +1,5 @@
-// Keeps a live control connection to the CMF headphone and exposes its state to the UI.
+// Finds a connected headphone, picks the driver for its brand/model, keeps a live control
+// connection (Bluetooth RFCOMM) and exposes the state to the UI.
 
 import Foundation
 import IOBluetooth
@@ -7,29 +8,21 @@ import Combine
 final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegate {
     static let shared = HeadphoneModel()
 
-    @Published var deviceName = "CMF Headphone Pro"
-    @Published var isLinked = false          // control channel open
-    @Published var statusText = "Searching…"
-    @Published var battery: Int?
-    @Published var charging = false
-    @Published var noise: NoiseMode?
-    @Published var lastANCLevel: NoiseMode = .high
-    @Published var lowLatency: Bool?
-    @Published var eq: EQPreset?
-    @Published var customBass = 0
-    @Published var customMid = 0
-    @Published var customTreble = 0
-    @Published var slider: SliderMode?
-    @Published var firmware: String?
+    @Published private(set) var deviceName = "Headphones"
+    @Published private(set) var isLinked = false          // control channel open
+    @Published private(set) var isSupported = false       // a driver exists for this device
+    @Published private(set) var statusText = "Searching…"
+    @Published private(set) var caps = Capabilities()
+    @Published var state = DeviceState()
+    @Published var lastANCLevel: Int?
 
+    private var driver: HeadphoneDriver?
     private var device: IOBluetoothDevice?
     private var channel: IOBluetoothRFCOMMChannel?
     private var connecting = false
     private var sdpPending = false
-    private var encoder = PacketEncoder()
-    private var decoder = PacketDecoder()
-    private var queue: [[UInt8]] = []
-    private var writing = false
+    private var queue: [Step] = []
+    private var busy = false
     private var timer: Timer?
     private var connectNote: IOBluetoothUserNotification?
     private var disconnectNote: IOBluetoothUserNotification?
@@ -44,42 +37,65 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     private func start() {
         connectNote = IOBluetoothDevice.register(forConnectNotifications: self,
                                                  selector: #selector(deviceConnected(_:device:)))
-        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
         tick()
     }
 
     private func tick() {
-        if channel == nil { connect() } else { send(.batteryGet) }
+        if channel == nil { connect() } else if let d = driver { enqueue(d.poll()) }
     }
 
-    private static func isOurs(_ d: IOBluetoothDevice) -> Bool {
-        let n = d.name ?? ""
-        return n.contains("CMF") || n.hasPrefix("Nothing")
+    private func connectedDevices() -> [IOBluetoothDevice] {
+        ((IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []).filter { $0.isConnected() }
     }
 
-    private func findDevice() -> IOBluetoothDevice? {
-        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
-        return paired.first { Self.isOurs($0) && $0.isConnected() }
+    /// Prefer a connected device we have a driver for; otherwise show any connected audio device.
+    private func pickDevice() -> (IOBluetoothDevice, HeadphoneDriver?)? {
+        let devices = connectedDevices()
+        for d in devices {
+            if let drv = DriverRegistry.driver(forDeviceName: d.name ?? "") { return (d, drv) }
+        }
+        // Major device class 0x04 = Audio/Video (headphones, headsets, speakers).
+        if let audio = devices.first(where: { $0.deviceClassMajor == 0x04 }) { return (audio, nil) }
+        return nil
     }
 
-    private func controlChannelID(_ dev: IOBluetoothDevice) -> BluetoothRFCOMMChannelID? {
-        let target = IOBluetoothSDPUUID(bytes: nothingServiceUUID, length: 16)
-        for rec in (dev.services as? [IOBluetoothSDPServiceRecord]) ?? [] where rec.matchesUUIDArray([target as Any]) {
-            var ch: BluetoothRFCOMMChannelID = 0
-            if rec.getRFCOMMChannelID(&ch) == kIOReturnSuccess { return ch }
+    private func channelID(_ dev: IOBluetoothDevice, _ drv: HeadphoneDriver) -> BluetoothRFCOMMChannelID? {
+        // Try the driver's UUIDs in priority order (matchesUUIDArray needs *all* listed UUIDs).
+        let records = (dev.services as? [IOBluetoothSDPServiceRecord]) ?? []
+        for bytes in drv.serviceUUIDs {
+            let uuid = IOBluetoothSDPUUID(bytes: bytes, length: 16) as Any
+            for rec in records where rec.matchesUUIDArray([uuid]) {
+                var ch: BluetoothRFCOMMChannelID = 0
+                if rec.getRFCOMMChannelID(&ch) == kIOReturnSuccess { return ch }
+            }
         }
         return nil
     }
 
     func connect() {
         guard channel == nil, !connecting else { return }
-        guard let dev = findDevice() else {
+        guard let (dev, drv) = pickDevice() else {
+            device = nil; driver = nil
+            isSupported = false; caps = Capabilities()
             setUnlinked("Headphones not connected")
             return
         }
+        let name = dev.name ?? "Headphones"
+        if device?.addressString != dev.addressString || (driver == nil) != (drv == nil) {
+            state = DeviceState()
+            lastANCLevel = nil
+        }
         device = dev
-        deviceName = dev.name ?? deviceName
-        guard let chID = controlChannelID(dev) else {
+        driver = drv
+        deviceName = name
+        isSupported = drv != nil
+        caps = drv?.caps ?? Capabilities(modelName: name)
+        guard let drv else {
+            setUnlinked("Connected · settings not supported for this model yet")
+            return
+        }
+        guard let chID = channelID(dev, drv) else {
             if !sdpPending {
                 sdpPending = true
                 statusText = "Looking up controls…"
@@ -90,8 +106,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         connecting = true
         statusText = "Connecting…"
         var ch: IOBluetoothRFCOMMChannel?
-        let r = dev.openRFCOMMChannelAsync(&ch, withChannelID: chID, delegate: self)
-        if r != kIOReturnSuccess {
+        if dev.openRFCOMMChannelAsync(&ch, withChannelID: chID, delegate: self) != kIOReturnSuccess {
             connecting = false
             setUnlinked("Couldn't open control channel")
         } else {
@@ -101,25 +116,30 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     @objc func sdpQueryComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
         sdpPending = false
-        if status == kIOReturnSuccess { connect() } else { setUnlinked("Couldn't read headphone services") }
+        if status == kIOReturnSuccess, let drv = driver, channelID(device, drv) != nil {
+            connect()
+        } else {
+            setUnlinked("This headphone's control service wasn't found")
+        }
     }
 
     @objc func deviceConnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
-        guard Self.isOurs(device) else { return }
         // Give audio profiles a moment to settle before opening the control channel.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.channel == nil { self.connect() } }
     }
 
     @objc func deviceDisconnected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         channel = nil
         setUnlinked("Headphones not connected")
+        // Another headphone may still be connected.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.connect() }
     }
 
     private func setUnlinked(_ text: String) {
         isLinked = false
         statusText = text
         queue.removeAll()
-        writing = false
+        busy = false
     }
 
     // MARK: RFCOMM delegate
@@ -147,104 +167,94 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     func rfcommChannelData(_ ch: IOBluetoothRFCOMMChannel!, data ptr: UnsafeMutableRawPointer!, length: Int) {
         let bytes = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: length))
-        for msg in decoder.feed(bytes) { handle(msg.type, msg.payload) }
+        var s = state
+        driver?.receive(bytes, state: &s)
+        if let n = s.noise, caps.ancLevels.contains(where: { $0.id == n }) { lastANCLevel = n }
+        if s != state { state = s }
     }
 
-    // MARK: Sending (one packet at a time, like the official app)
+    // MARK: Sending (one packet at a time)
 
-    private func send(_ cmd: Cmd, _ payload: [UInt8] = []) {
+    private func enqueue(_ steps: [Step]) {
         guard channel != nil else { return }
-        queue.append(encoder.encode(cmd, payload))
+        queue += steps
         drain()
     }
 
     private func drain() {
-        guard !writing, !queue.isEmpty, let ch = channel else { return }
-        writing = true
-        var bytes = queue.removeFirst()
-        _ = ch.writeSync(&bytes, length: UInt16(bytes.count))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            self.writing = false
+        guard !busy, !queue.isEmpty, let ch = channel else { return }
+        busy = true
+        let delay: Double
+        switch queue.removeFirst() {
+        case .send(var bytes):
+            _ = ch.writeSync(&bytes, length: UInt16(bytes.count))
+            delay = 0.12
+        case .wait(let t):
+            delay = t
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            self.busy = false
             self.drain()
         }
     }
 
-    // MARK: Incoming
-
-    private func handle(_ type: UInt16, _ p: [UInt8]) {
-        switch type {
-        case Notify.batteryPush, Notify.batteryRet:
-            if p.count >= 3 {
-                battery = Int(p[2] & 0x7F)
-                charging = (p[2] & 0x80) != 0
-            }
-        case Notify.ancPush, Notify.ancRet:
-            if p.count >= 2, let m = NoiseMode(rawValue: p[1]) {
-                noise = m
-                if m.isFixedANC { lastANCLevel = m }
-            }
-        case Notify.eqRet:
-            if let b = p.first, let e = EQPreset(rawValue: b) { eq = e }
-        case Notify.latencyRet, Notify.latencyPush:
-            if let b = p.first { lowLatency = b == 0x01 }
-        case Notify.customEqRet:
-            if let (b, m, t) = CustomEQ.decode(p) {
-                customBass = b; customMid = m; customTreble = t
-            }
-        case Notify.gesturesRet:
-            // [count] then 4-byte records [device][button][type][action]
-            guard let n = p.first else { return }
-            for i in 0..<Int(n) {
-                let o = 1 + i * 4
-                guard o + 3 < p.count else { break }
-                if Array(p[o..<(o + 3)]) == SliderMode.slot, let m = SliderMode(rawValue: p[o + 3]) { slider = m }
-            }
-        case Notify.firmware:
-            firmware = String(bytes: p, encoding: .ascii)
-        default:
-            break
-        }
-    }
-
-    // MARK: Actions
+    // MARK: Actions (optimistic UI update, then send)
 
     func refresh() {
         if channel == nil { connect(); return }
-        send(.firmwareGet); send(.batteryGet); send(.ancGet)
-        send(.eqGet); send(.customEqGet); send(.latencyGet); send(.gesturesGet)
+        if let d = driver { enqueue(d.refresh()) }
     }
 
-    func setNoise(_ m: NoiseMode) {
-        noise = m
-        if m.isFixedANC { lastANCLevel = m }
-        send(.ancSet, [0x01, m.rawValue, 0x00])
-        // Read back after the headphone has switched, so the UI shows what it actually did.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.send(.ancGet) }
+    func setNoise(_ id: Int) {
+        guard let d = driver else { return }
+        state.noise = id
+        if caps.ancLevels.contains(where: { $0.id == id }) { lastANCLevel = id }
+        enqueue(d.setNoise(id))
+    }
+
+    /// The "Noise Cancel" button: the last-used strength, or the model's single ANC mode.
+    func selectANC() {
+        setNoise(lastANCLevel ?? caps.ancLevels.last?.id ?? caps.ancButtonID ?? 0)
+    }
+
+    func setEQ(_ id: Int) {
+        guard let d = driver else { return }
+        state.eqPreset = id
+        let steps = d.setEQ(id)
+        if steps.isEmpty, id == caps.customPresetID {
+            enqueue(d.setCustomEQ(state.customBands))   // drivers that switch to Custom by sending the bands
+        } else {
+            enqueue(steps)
+        }
+    }
+
+    func setCustomBand(_ index: Int, to value: Int) {
+        guard index < state.customBands.count else { return }
+        state.customBands[index] = value
+    }
+
+    func applyCustomEQ() {
+        guard let d = driver else { return }
+        if let c = caps.customPresetID { state.eqPreset = c }
+        enqueue(d.setCustomEQ(state.customBands))
     }
 
     func setLowLatency(_ on: Bool) {
-        lowLatency = on
-        send(.latencySet, [on ? 0x01 : 0x02, 0x00])
-        send(.latencyGet)
-    }
-
-    func setEQ(_ e: EQPreset) {
-        eq = e
-        send(.eqSet, [e.rawValue, 0x00])
-        send(.eqGet)
-        if e == .custom { send(.customEqGet) }
-    }
-
-    /// Writes the custom EQ and switches the preset to Custom so it is heard.
-    func applyCustomEQ() {
-        send(.customEqSet, CustomEQ.encode(bass: customBass, mid: customMid, treble: customTreble))
-        if eq != .custom { eq = .custom; send(.eqSet, [EQPreset.custom.rawValue, 0x00]) }
-        send(.customEqGet)
+        guard let d = driver else { return }
+        state.lowLatency = on
+        enqueue(d.setLowLatency(on))
     }
 
     func setSlider(_ m: SliderMode) {
-        slider = m
-        send(.gesturesSet, [0x01] + SliderMode.slot + [m.rawValue])
-        send(.gesturesGet)
+        guard let d = driver else { return }
+        state.slider = m
+        enqueue(d.setSlider(m))
+    }
+
+    func setBassBoost(on: Bool, level: Int) {
+        guard let d = driver else { return }
+        state.bassOn = on
+        state.bassLevel = level
+        enqueue(d.setBassBoost(on: on, level: level))
     }
 }
