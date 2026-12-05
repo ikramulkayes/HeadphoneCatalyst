@@ -61,16 +61,26 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     }
 
     private func channelID(_ dev: IOBluetoothDevice, _ drv: HeadphoneDriver) -> BluetoothRFCOMMChannelID? {
-        // Try the driver's UUIDs in priority order (matchesUUIDArray needs *all* listed UUIDs).
-        let records = (dev.services as? [IOBluetoothSDPServiceRecord]) ?? []
-        for bytes in drv.serviceUUIDs {
-            let uuid = IOBluetoothSDPUUID(bytes: bytes, length: 16) as Any
-            for rec in records where rec.matchesUUIDArray([uuid]) {
-                var ch: BluetoothRFCOMMChannelID = 0
-                if rec.getRFCOMMChannelID(&ch) == kIOReturnSuccess { return ch }
-            }
+        // Read each RFCOMM service's class UUIDs ourselves: IOBluetooth's matchesUUIDArray misses a
+        // UUID listed on its own (Soundcore) and can match unrelated services. Try the driver's UUIDs
+        // in priority order.
+        var services: [(BluetoothRFCOMMChannelID, [[UInt8]])] = []
+        for rec in (dev.services as? [IOBluetoothSDPServiceRecord]) ?? [] {
+            var ch: BluetoothRFCOMMChannelID = 0
+            guard rec.getRFCOMMChannelID(&ch) == kIOReturnSuccess else { continue }
+            services.append((ch, Self.classUUIDs(rec)))
+        }
+        for wanted in drv.serviceUUIDs {
+            if let hit = services.first(where: { $0.1.contains(wanted) }) { return hit.0 }
         }
         return nil
+    }
+
+    /// Service class UUIDs (attribute 0x0001) of an SDP record, expanded to 128 bits.
+    private static func classUUIDs(_ rec: IOBluetoothSDPServiceRecord) -> [[UInt8]] {
+        guard let el = rec.getAttributeDataElement(0x0001) else { return [] }
+        let elements = (el.getArrayValue() as? [Any])?.compactMap { $0 as? IOBluetoothSDPDataElement } ?? [el]
+        return elements.compactMap { $0.getUUIDValue()?.getWithLength(16) }.map { [UInt8]($0 as Data) }
     }
 
     func connect() {
@@ -111,6 +121,16 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
             setUnlinked("Couldn't open control channel")
         } else {
             channel = ch
+            // If the headphone disappears mid-connect the open never completes; don't wait forever.
+            let attempt = ch
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                guard self.connecting, self.channel === attempt else { return }
+                attempt?.close()
+                self.connecting = false
+                self.channel = nil
+                self.setUnlinked("Connection timed out — retrying")
+                self.connect()
+            }
         }
     }
 
@@ -167,10 +187,26 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     func rfcommChannelData(_ ch: IOBluetoothRFCOMMChannel!, data ptr: UnsafeMutableRawPointer!, length: Int) {
         let bytes = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: length))
+        Self.debug("<-", bytes)
         var s = state
         driver?.receive(bytes, state: &s)
         if let n = s.noise, caps.ancLevels.contains(where: { $0.id == n }) { lastANCLevel = n }
         if s != state { state = s }
+    }
+
+    /// Packet log to ~/Library/Logs/HeadphoneCatalyst.log, on when the "debugPackets" default is set:
+    ///   defaults write local.headphonecatalyst debugPackets -bool YES
+    private static let debugPackets = UserDefaults.standard.bool(forKey: "debugPackets")
+    private static let logURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/HeadphoneCatalyst.log")
+    private static func debug(_ dir: String, _ b: [UInt8]) {
+        guard debugPackets else { return }
+        let line = "\(Date().timeIntervalSince1970) \(dir) " + b.map { String(format: "%02X", $0) }.joined(separator: " ") + "\n"
+        if let h = try? FileHandle(forWritingTo: logURL) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: logURL)
+        }
     }
 
     // MARK: Sending (one packet at a time)
@@ -187,6 +223,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         let delay: Double
         switch queue.removeFirst() {
         case .send(var bytes):
+            Self.debug("->", bytes)
             _ = ch.writeSync(&bytes, length: UInt16(bytes.count))
             delay = 0.12
         case .wait(let t):

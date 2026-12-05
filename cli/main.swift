@@ -127,7 +127,23 @@ func rfcommChannelID(_ dev: IOBluetoothDevice, listAll: Bool) -> BluetoothRFCOMM
         var ch: BluetoothRFCOMMChannelID = 0
         let hasCh = rec.getRFCOMMChannelID(&ch) == kIOReturnSuccess
         let isNothing = rec.matchesUUIDArray([target])
-        if listAll { print("service: \(rec.getServiceName() ?? "?")  rfcomm=\(hasCh ? String(ch) : "-")\(isNothing ? "  <- Nothing control" : "")") }
+        if listAll {
+            // Attribute 0x0001 = ServiceClassIDList (the service's UUIDs)
+            let elems = (rec.getAttributeDataElement(0x0001)?.getArrayValue() as? [Any] ?? [])
+                .compactMap { $0 as? IOBluetoothSDPDataElement }
+            var ids = elems.compactMap { e -> String? in
+                guard let u = e.getUUIDValue() else { return nil }
+                return (u as Data).map { String(format: "%02x", $0) }.joined()
+            }
+            // Known control UUIDs to test against (matchesUUIDArray works even when the list above is empty).
+            let known: [(String, IOBluetoothSDPUUID)] = [
+                ("soundcore-3035", IOBluetoothSDPUUID(bytes: [0x0C,0xF1,0x2D,0x31,0xFA,0xC3,0x45,0x53,0xBD,0x80,0xD6,0x83,0x2E,0x7B,0x30,0x35], length: 16)),
+                ("spp", IOBluetoothSDPUUID(uuid16: 0x1101)),
+                ("nothing", IOBluetoothSDPUUID(bytes: nothingServiceUUID, length: 16)),
+            ]
+            ids += known.filter { rec.matchesUUIDArray([$0.1]) }.map { "matches:" + $0.0 }
+            print("service: \(rec.getServiceName() ?? "?")  rfcomm=\(hasCh ? String(ch) : "-")  uuids=\(ids)\(isNothing ? "  <- Nothing control" : "")")
+        }
         if isNothing && hasCh { found = ch }
     }
     return found
@@ -138,6 +154,11 @@ func rfcommChannelID(_ dev: IOBluetoothDevice, listAll: Bool) -> BluetoothRFCOMM
 var args = Array(CommandLine.arguments.dropFirst())
 var addr: String?
 if let i = args.firstIndex(of: "--addr"), i + 1 < args.count { addr = args[i + 1]; args.removeSubrange(i...i+1) }
+// --channel N: use this RFCOMM channel instead of looking up the Nothing service (for other brands).
+var forcedChannel: BluetoothRFCOMMChannelID?
+if let i = args.firstIndex(of: "--channel"), i + 1 < args.count {
+    forcedChannel = BluetoothRFCOMMChannelID(args[i + 1]); args.removeSubrange(i...i+1)
+}
 let command = args.first ?? "status"
 let arg = args.count > 1 ? args[1].lowercased() : ""
 
@@ -146,7 +167,7 @@ print("Device: \(dev.name ?? "?") [\(dev.addressString ?? "?")] connected=\(dev.
 
 if command == "services" { _ = rfcommChannelID(dev, listAll: true); exit(0) }
 
-guard let chID = rfcommChannelID(dev, listAll: false) else {
+guard let chID = forcedChannel ?? rfcommChannelID(dev, listAll: false) else {
     print("Could not find the Nothing control service (run `cmfctl services`)."); exit(2)
 }
 
@@ -183,6 +204,13 @@ case "eq":
 case "bass":
     let lvl = UInt8(arg) ?? 0
     ask(.bassSet, [arg == "off" || lvl == 0 ? 0 : 1, min(lvl, 5) * 2]); ask(.bassGet)
+case "send":
+    // cmfctl --channel N send 08 EE 00 …   -> send these exact bytes, print every reply (any brand)
+    link.verbose = true
+    var bytes = args.dropFirst().compactMap { UInt8($0, radix: 16) }
+    link.send(bytes)
+    bytes.removeAll()
+    pump(1.5)
 case "raw":
     // cmfctl raw C050            -> send command 0xC050, print every reply
     // cmfctl raw F01D 03 00      -> with payload bytes; separate several commands with ","

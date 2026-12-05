@@ -9,7 +9,7 @@ settings from the menu bar or an app window, without reaching for your phone.
 |---|---|---|
 | CMF | Headphone Pro | ✅ Tested on a real device |
 | Nothing / CMF | Headphone (1), Headphone (a), Ear, Ear (3), Ear (3a), Ear (a), Ear (2), ear (1), Ear (open), Ear (Stick), Neckband Pro, Buds Pro, CMF Buds, Buds 2, Buds 2a, Buds 2 Plus, Buds Pro 2, Buds Neo | ⚠️ From community docs, untested |
-| Soundcore | Space One (A3035) | ⚠️ From OpenSCQ30, untested |
+| Soundcore | Space One (A3035) | ✅ Connects and reads state; noise modes and EQ presets confirmed on a real device |
 | Any other Bluetooth headphone | – | Music / Call mode only |
 
 The app picks a driver from the connected device's name and shows only the controls that model has.
