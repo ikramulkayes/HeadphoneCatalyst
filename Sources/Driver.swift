@@ -103,6 +103,7 @@ enum DriverRegistry {
     static func driver(forDeviceName name: String) -> HeadphoneDriver? {
         if let m = NothingDriver.model(for: name) { return NothingDriver(model: m) }
         if let m = SoundcoreDriver.model(for: name) { return SoundcoreDriver(model: m) }
+        if let m = RealmeDriver.model(for: name) { return RealmeDriver(model: m) }
         return nil
     }
 }

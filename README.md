@@ -10,6 +10,8 @@ settings from the menu bar or an app window, without reaching for your phone.
 | CMF | Headphone Pro | ✅ Tested on a real device |
 | Nothing / CMF | Headphone (1), Headphone (a), Ear, Ear (3), Ear (3a), Ear (a), Ear (2), ear (1), Ear (open), Ear (Stick), Neckband Pro, Buds Pro, CMF Buds, Buds 2, Buds 2a, Buds 2 Plus, Buds Pro 2, Buds Neo | ⚠️ From community docs, untested |
 | Soundcore | Space One (A3035) | ✅ Connects and reads state; noise modes and EQ presets confirmed on a real device |
+| realme | Buds T300 | ⚠️ Battery, firmware and current settings confirmed; changing noise mode / EQ untested |
+| realme | Buds Air 7, Air 7 Pro, Air 8, Wireless 3, Wireless 5 ANC | ⚠️ From BudsLink, untested |
 | Any other Bluetooth headphone | – | Music / Call mode only |
 
 The app picks a driver from the connected device's name and shows only the controls that model has.
@@ -52,6 +54,7 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 |---|---|
 | `Sources/Driver.swift` | Driver interface, capabilities and state shared by all brands |
 | `Sources/NothingDriver.swift` | Nothing / CMF protocol and per-model feature table |
+| `Sources/RealmeDriver.swift` | realme (OPPO/OnePlus) protocol: noise mode, EQ presets, battery |
 | `Sources/SoundcoreDriver.swift` | Soundcore protocol (Space One), incl. the EQ "DRC" transform |
 | `Sources/DeviceList.swift` | Paired headphones list: connect / disconnect / switch, last-used order |
 | `Sources/HeadphoneModel.swift` | Picks a driver, Bluetooth RFCOMM connection, request queue, auto-reconnect |

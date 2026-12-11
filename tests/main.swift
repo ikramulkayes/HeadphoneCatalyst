@@ -67,5 +67,31 @@ check("nothing: custom EQ write (bass 5)", Array(set[8..<(set.count - 2)]),
 check("nothing: B175 has no bass enhance", cmf.caps.bassBoostLevels, 0)
 check("nothing: unknown CMF device gets generic profile", NothingDriver.model(for: "CMF Watch X") != nil, true)
 
+// MARK: realme Buds T300 (replies recorded from a real T300)
+
+func opoFrame(_ cmd: UInt16, _ seq: UInt8, _ payload: [UInt8]) -> [UInt8] {
+    [0xAA, UInt8(7 + payload.count), 0x00, 0x00, UInt8(cmd & 0xFF), UInt8(cmd >> 8), seq,
+     UInt8(payload.count), 0x00] + payload
+}
+let rm = RealmeDriver.model(for: "realme Buds T300")
+check("realme: T300 recognised", rm != nil, true)
+check("realme: Space One not claimed", RealmeDriver.model(for: "soundcore Space One") == nil, true)
+let t300 = RealmeDriver(model: rm!)
+let steps = sent(t300.refresh())
+check("realme: handshake packet", steps[0], hex("aa 07 00 00 00 01 01 00 00"))
+check("realme: noise-mode query", steps[4], hex("aa 09 00 00 0c 01 05 02 00 01 01"))
+var rs = DeviceState()
+let version = Array("1,2,1.1.0.054,2,2,1.1.0.054,3,2,022".utf8)
+t300.receive(opoFrame(0x8105, 3, [0x00, 0x03] + version)
+           + opoFrame(0x8106, 4, hex("00 03 01 64 02 64 03 00"))
+           + opoFrame(0x810C, 5, hex("00 01 01 08"))
+           + opoFrame(0x810F, 6, hex("00 00")), state: &rs)
+check("realme: firmware", rs.firmware, "1.1.0.054")
+check("realme: battery left/right", [rs.batteryLeft, rs.batteryRight], [100, 100])
+check("realme: case 0 means not reported", rs.batteryCase, 0)
+check("realme: noise = Noise Cancel (08)", rs.noise, 0x08)
+check("realme: EQ preset 0", rs.eqPreset, 0)
+check("realme: set Transparency packet", sent(t300.setNoise(0x02))[0], hex("aa 0a 00 00 04 04 07 03 00 01 01 02"))  // seq 7: refresh() used 1–6
+
 print(failures == 0 ? "\nAll tests passed" : "\n\(failures) test(s) failed")
 exit(failures == 0 ? 0 : 1)
