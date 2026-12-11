@@ -47,6 +47,8 @@ struct Capabilities {
 /// Live state read from the headphone.
 struct DeviceState: Equatable {
     var battery: Int?
+    /// true when the level is a coarse headphone report (e.g. 20% steps), not macOS's finer reading
+    var batteryApprox = false
     var charging = false
     var batteryLeft: Int?
     var batteryRight: Int?

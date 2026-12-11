@@ -209,14 +209,14 @@ final class SoundcoreDriver: HeadphoneDriver {
     private func handle(cmd: [UInt8], body b: [UInt8], _ s: inout DeviceState) {
         switch cmd {
         case [0x01, 0x01] where b.count >= 75:
-            s.battery = min(100, Int(b[0]) * 20)
+            s.battery = min(100, Int(b[0]) * 20); s.batteryApprox = true
             s.firmware = String(bytes: b[2..<7], encoding: .ascii)
             let preset = Int(b[23]) | Int(b[24]) << 8
             s.eqPreset = preset
             s.customBands = (25..<33).map { Int((Double(Int(b[$0]) - 120) / 10).rounded()) }
             applyModes(Array(b[69..<75]), &s)
         case [0x01, 0x03] where !b.isEmpty:
-            s.battery = min(100, Int(b[0]) * 20)
+            s.battery = min(100, Int(b[0]) * 20); s.batteryApprox = true
         case [0x06, 0x01] where b.count >= 6:
             applyModes(Array(b[0..<6]), &s)
         default:

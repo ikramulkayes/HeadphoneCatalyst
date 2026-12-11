@@ -132,7 +132,7 @@ struct BatteryView: View {
             }
             .font(.caption.monospacedDigit())
         } else if let b = state.battery {
-            BatteryBadge(level: b, charging: state.charging)
+            BatteryBadge(level: b, charging: state.charging, approx: state.batteryApprox)
         }
     }
 }
@@ -140,13 +140,15 @@ struct BatteryView: View {
 struct BatteryBadge: View {
     let level: Int
     let charging: Bool
+    var approx = false
 
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: charging ? "battery.100percent.bolt" : symbol)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(level <= 20 && !charging ? .red : .primary)
-            Text("\(level)%").font(.subheadline.monospacedDigit())
+            Text("\(approx ? "~" : "")\(level)%").font(.subheadline.monospacedDigit())
+                .help(approx ? "Approximate: these headphones report battery in 20% steps" : "")
         }
     }
 

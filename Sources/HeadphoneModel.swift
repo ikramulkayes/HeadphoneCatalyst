@@ -69,8 +69,15 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     /// macOS's battery reading is finer than some headphones' own report (e.g. Space One: 0–5 scale).
     private func applySystemBattery() {
-        guard let d = device, let b = DeviceList.systemBattery(d), state.battery != b else { return }
+        guard let b = systemBattery(), state.battery != b || state.batteryApprox else { return }
         state.battery = b
+        state.batteryApprox = false
+    }
+
+    /// Reads macOS's battery value through a fresh device lookup (a long-held device object can go stale).
+    private func systemBattery() -> Int? {
+        guard let addr = device?.addressString, let d = IOBluetoothDevice(addressString: addr) else { return nil }
+        return DeviceList.systemBattery(d)
     }
 
     private func connectedDevices() -> [IOBluetoothDevice] {
@@ -250,7 +257,12 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         Self.debug("<-", bytes)
         var s = state
         driver?.receive(bytes, state: &s)
-        if let d = device, let b = DeviceList.systemBattery(d) { s.battery = b }
+        let fromDevice = s.battery
+        let fromMac = systemBattery()
+        if let b = fromMac { s.battery = b; s.batteryApprox = false }
+        if fromDevice != state.battery || fromMac != nil {
+            Self.note("battery: headphone=\(fromDevice.map(String.init) ?? "nil") macOS=\(fromMac.map(String.init) ?? "nil") shown=\(s.battery.map(String.init) ?? "nil")")
+        }
         if let n = s.noise, caps.ancLevels.contains(where: { $0.id == n }) { lastANCLevel = n }
         if s != state { state = s }
     }
@@ -261,8 +273,12 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     private static let logURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/HeadphoneCatalyst.log")
     private static func debug(_ dir: String, _ b: [UInt8]) {
+        note("\(dir) " + b.map { String(format: "%02X", $0) }.joined(separator: " "))
+    }
+
+    static func note(_ text: String) {
         guard debugPackets else { return }
-        let line = "\(Date().timeIntervalSince1970) \(dir) " + b.map { String(format: "%02X", $0) }.joined(separator: " ") + "\n"
+        let line = "\(Date().timeIntervalSince1970) \(text)\n"
         if let h = try? FileHandle(forWritingTo: logURL) {
             h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
         } else {
