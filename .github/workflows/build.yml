@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Protocol tests
+        run: dotnet test windows/Core.Tests --configuration Release
+
+      - name: Publish single-file app
+        run: >
+          dotnet publish windows/App --configuration Release --runtime win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          --output out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeadphoneCatalyst-Windows-x64
+          path: out/HeadphoneCatalyst.exe
+
+  mac:
+    name: Mac app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Protocol tests
+        run: ./tests/run.sh
+
+      - name: Build app
+        run: |
+          ./build.sh
+          ditto -c -k --keepParent "Headphone Catalyst.app" HeadphoneCatalyst-Mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeadphoneCatalyst-Mac
+          path: HeadphoneCatalyst-Mac.zip

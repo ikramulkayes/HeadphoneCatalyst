@@ -1,0 +1,12 @@
+<Window x:Class="HeadphoneCatalyst.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Headphone Catalyst"
+        Width="380" SizeToContent="Height" MaxHeight="760"
+        ResizeMode="CanMinimize" ShowInTaskbar="True"
+        Icon="pack://application:,,,/app.ico">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <!-- Filled in code (MainWindow.xaml.cs) from the connected headphone's capabilities. -->
+        <StackPanel x:Name="Root" Margin="18,12,18,16" />
+    </ScrollViewer>
+</Window>

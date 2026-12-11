@@ -2,3 +2,7 @@
 *.iconset/
 .DS_Store
 build/
+bin/
+obj/
+out/
+*.zip

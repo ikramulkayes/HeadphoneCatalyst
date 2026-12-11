@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platform-independent protocol drivers (same logic as the Mac app's Sources/*Driver.swift). -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HeadphoneCatalyst.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

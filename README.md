@@ -1,6 +1,6 @@
 # Headphone Catalyst
 
-AirPods-style controls for non-Apple headphones on macOS: switch noise control, EQ and other
+AirPods-style controls for non-Apple headphones on **macOS and Windows**: switch noise control, EQ and other
 settings from the menu bar or an app window, without reaching for your phone.
 
 ## Supported headphones
@@ -48,6 +48,31 @@ Requires macOS 14+ and the Xcode command line tools (`xcode-select --install`).
 
 On first launch macOS asks for Bluetooth permission. Click Allow.
 
+## Windows
+
+A native Windows tray app lives in [`windows/`](windows/) (C# / .NET 9, WPF with the Windows 11 look).
+It shares the protocol drivers' logic and test packets with the Mac app.
+
+- **Download:** the latest build is attached to each run of the
+  [Build workflow](../../actions/workflows/build.yml) as `HeadphoneCatalyst-Windows-x64`
+  (a single `HeadphoneCatalyst.exe`, no .NET install needed).
+- **Use:** click the tray icon to open the panel; "Start with Windows" keeps it in the tray.
+- **Music / Call mode:** Windows shows a Bluetooth headset as "Headphones" (stereo) and "Headset"
+  (hands-free, call quality). Music mode keeps both the default mic and the default speaker off the
+  "Headset" device; Call mode makes the headset's mic the default.
+- **Differences from the Mac app:** connecting / disconnecting headphones is done in Windows'
+  Bluetooth settings (the panel links there); the list shows status, battery and lets you pick which
+  connected headphone to control.
+- **Status:** builds and protocol tests run on Windows in CI; the app has not yet been tried on a real
+  Windows PC with headphones.
+
+Build it yourself (Windows, .NET 9 SDK):
+
+```powershell
+dotnet test windows/Core.Tests
+dotnet publish windows/App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o out
+```
+
 ## Project layout
 
 | Path | What it is |
@@ -62,6 +87,9 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 | `Sources/App.swift` | SwiftUI menu bar panel |
 | `Sources/AppDelegate.swift` | App window when opened from Finder; menu-bar-only when launched at login |
 | `cli/` | `cmfctl`, a command-line test tool (`./cli/build.sh`, then `./cli/run.sh status`; `./cli/run.sh raw C050` sends any command) |
+| `windows/Core/` | C# port of the drivers (Nothing/CMF, Soundcore, realme) |
+| `windows/Core.Tests/` | C# protocol tests (same packets as `tests/`) |
+| `windows/App/` | Windows tray app: Bluetooth (WinRT RFCOMM), panel, Music/Call mode |
 | `tests/` | Protocol tests against known-good packets (`./tests/run.sh`) |
 | `tools/make_icon.swift` | Generates the app icon |
 | `tools/micnow.swift` | Prints the Mac's input devices and current default mic |
@@ -76,7 +104,8 @@ On first launch macOS asks for Bluetooth permission. Click Allow.
 - [x] Multi-device support: detect the connected model and show only its features
 - [ ] Test Soundcore Space One on a real device; add Space One Pro and other Soundcore models
 - [ ] macOS widget (Notification Center / desktop)
-- [ ] Windows tray app sharing the protocol logic
+- [x] Windows tray app (C#) — needs testing on a real PC
+- [ ] Windows: connect / disconnect from the app
 
 ## Credits
 
