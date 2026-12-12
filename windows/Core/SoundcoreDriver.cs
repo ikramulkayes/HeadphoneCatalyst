@@ -113,7 +113,7 @@ public sealed class SoundcoreDriver : IHeadphoneDriver
                 var level = (byte)Math.Clamp(id - 110, 1, 5);
                 if (ambient != 0) { ambient = 0; s.Add(ModePacket()); }
                 if (ncMode != 0) { ncMode = 0; s.Add(ModePacket()); }
-                manualNc = level; s.Add(ModePacket());
+                if (manualNc != level || s.Count == 0) { manualNc = level; s.Add(ModePacket()); }   // skip if already sent
                 break;
         }
         s.Add(new Step.Wait(0.5)); s.Add(RequestState);

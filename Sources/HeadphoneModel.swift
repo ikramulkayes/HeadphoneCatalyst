@@ -3,6 +3,7 @@
 
 import Foundation
 import IOBluetooth
+import AppKit
 import Combine
 
 final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDelegate {
@@ -27,6 +28,8 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     private var sdpPending = false
     private var queue: [Step] = []
     private var busy = false
+    private var lastReceive = Date.distantPast
+    private var wakeObserver: NSObjectProtocol?
     private var timer: Timer?
     private var connectNote: IOBluetoothUserNotification?
     private var disconnectNote: IOBluetoothUserNotification?
@@ -47,6 +50,11 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         connectNote = IOBluetoothDevice.register(forConnectNotifications: self,
                                                  selector: #selector(deviceConnected(_:device:)))
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        // After the Mac wakes, check the link straight away (a dead link is caught by the reply check).
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.tick() }
+        }
         tick()
     }
 
@@ -254,6 +262,7 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     func rfcommChannelData(_ ch: IOBluetoothRFCOMMChannel!, data ptr: UnsafeMutableRawPointer!, length: Int) {
         let bytes = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: length))
+        lastReceive = Date()
         Self.debug("<-", bytes)
         var s = state
         driver?.receive(bytes, state: &s)
@@ -288,6 +297,16 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     // MARK: Sending (one packet at a time)
 
+    /// The control link stopped working without macOS closing it: drop it and connect again.
+    private func linkLost(_ why: String) {
+        Self.note("link lost: \(why)")
+        channel?.close()
+        channel = nil
+        connecting = false
+        setUnlinked("Reconnecting…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.connect() }
+    }
+
     private func enqueue(_ steps: [Step]) {
         guard channel != nil else { return }
         queue += steps
@@ -301,7 +320,18 @@ final class HeadphoneModel: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         switch queue.removeFirst() {
         case .send(var bytes):
             Self.debug("->", bytes)
-            _ = ch.writeSync(&bytes, length: UInt16(bytes.count))
+            let result = ch.writeSync(&bytes, length: UInt16(bytes.count))
+            guard result == kIOReturnSuccess else {
+                linkLost(String(format: "write failed (0x%08X)", result))
+                return
+            }
+            // Every command gets a reply or acknowledgement. If nothing at all arrives, the link is
+            // dead (often after the Mac sleeps) even though macOS hasn't said so: reconnect.
+            let sentAt = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.channel === ch, self.lastReceive < sentAt else { return }
+                self.linkLost("no reply from headphone")
+            }
             delay = 0.12
         case .wait(let t):
             delay = t

@@ -40,6 +40,7 @@ public sealed class HeadphoneService
     int openFailures;
     readonly Queue<Step> queue = new();
     bool draining;
+    DateTime lastReceive = DateTime.MinValue;
     System.Windows.Threading.DispatcherTimer? timer;
     readonly HashSet<ulong> watched = new();
 
@@ -50,6 +51,12 @@ public sealed class HeadphoneService
         timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         timer.Tick += async (_, _) => await TickAsync();
         timer.Start();
+        // After the PC wakes, check the link straight away (a dead link is caught by the reply check).
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+                System.Windows.Application.Current?.Dispatcher.InvokeAsync(async () => { await Task.Delay(3000); await TickAsync(); });
+        };
         _ = TickAsync();
     }
 
@@ -259,6 +266,7 @@ public sealed class HeadphoneService
     async Task OnDataAsync(byte[] bytes)
     {
         if (driver == null) return;
+        lastReceive = DateTime.UtcNow;
         driver.Receive(bytes, State);
         if (State.Noise is { } n && Caps.AncLevels.Any(l => l.Id == n)) LastAncLevel = n;
         if (device != null && await SystemBatteryAsync(device) is { } b) { State.Battery = b; State.BatteryApprox = false; }
@@ -311,6 +319,7 @@ public sealed class HeadphoneService
                     case Step.Send send:
                         writer.WriteBytes(send.Bytes);
                         await writer.StoreAsync();
+                        WatchForReply(socket);
                         await Task.Delay(120);
                         break;
                     case Step.Wait wait:
@@ -319,8 +328,25 @@ public sealed class HeadphoneService
                 }
             }
         }
-        catch { Drop("Connection lost — retrying"); }
+        catch { LinkLost(); }
         finally { draining = false; }
+    }
+
+    /// Every command gets a reply or acknowledgement. If nothing arrives, the link is dead (often
+    /// after the PC sleeps) even though Windows hasn't said so: reconnect.
+    void WatchForReply(StreamSocket? sentOn)
+    {
+        var sentAt = DateTime.UtcNow;
+        _ = Task.Delay(4000).ContinueWith(_ =>
+        {
+            if (socket != null && socket == sentOn && lastReceive < sentAt) LinkLost();
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    void LinkLost()
+    {
+        Drop("Reconnecting…");
+        _ = Task.Delay(1000).ContinueWith(_ => ConnectAsync(), TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     // MARK: Actions (optimistic UI update, then send)

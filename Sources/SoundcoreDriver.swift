@@ -122,7 +122,7 @@ final class SoundcoreDriver: HeadphoneDriver {
             let level = UInt8(max(1, min(5, id - 110)))
             if ambient != 0 { ambient = 0; s.append(modePacket()) }
             if ncMode != 0 { ncMode = 0; s.append(modePacket()) }
-            manualNC = level; s.append(modePacket())
+            if manualNC != level || s.isEmpty { manualNC = level; s.append(modePacket()) }   // skip if already sent
         }
         return s + [.wait(0.5), packet([0x01, 0x01])]
     }
